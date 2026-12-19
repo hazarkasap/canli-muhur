@@ -302,3 +302,34 @@
     transition: none;
   }
 }
+
+.how-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: rgba(246, 243, 236, 0.02);
+  padding: 12px 16px;
+  margin: 0 0 20px;
+  font-size: 15px;
+  color: var(--ink-2);
+}
+
+.how-strip a {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+@media (max-width: 480px) {
+  .how-strip {
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .how-strip .how-sep {
+    display: none;
+  }
+}

@@ -168,6 +168,13 @@ export default function VerifyPage({ mock }: { mock: boolean }) {
     <main className="page">
       <SiteHeader current="verify" />
       <h1>Doğrula</h1>
+      <nav className="how-strip" aria-label="Nasıl çalışır">
+        <a href="#/clock">1 · Saati kadraja al</a>
+        <span className="how-sep" aria-hidden="true">—</span>
+        <a href="#/record">2 · Kaydı mühürle</a>
+        <span className="how-sep" aria-hidden="true">—</span>
+        <span>3 · Dosyayı bırak, kodu listede bul</span>
+      </nav>
       <p className="claim">
         önceden hazırlanmadı, bu blok aralığında çekildi, sonradan değiştirilmediği doğrulanabilir
       </p>
