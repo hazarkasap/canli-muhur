@@ -5,11 +5,10 @@ import { sealVideo, SealError } from "../lib/seal";
 import { subscribeMockHeads } from "./mockHeads";
 import SiteHeader from "./SiteHeader";
 import SiteFooter from "./SiteFooter";
+import "../record.css";
 
-// #/record — kamera kaydı (masaüstü Chrome, MediaRecorder). Kayıt başında son
-// Head.number = startBlock; bitişte sha256File -> sealVideo -> makbuz + indirme.
-// ?mock=1: kamera/ağ yok; sahte akış + yerel mock makbuz (etiketli simülasyon).
-// Adımlar: Kayıt -> Özet (SHA-256) -> Mühür; her biri bekliyor/sürüyor/tamam.
+// #/record — kamera kaydı (MediaRecorder). Kayıt başında son Head.number = startBlock;
+// bitişte sha256File -> sealVideo -> makbuz + indirme. ?mock=1 simülasyon modudur.
 type Receipt = {
   txHash: string;
   startBlock: bigint;
@@ -24,6 +23,20 @@ type Phase = "idle" | "recording" | "hashing" | "sealing" | "done";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+function formatElapsed(ms: number): string {
+  const totalTenths = Math.floor(Math.max(0, ms) / 100);
+  const tenths = totalTenths % 10;
+  const totalSeconds = Math.floor(totalTenths / 10);
+  const seconds = totalSeconds % 60;
+  const minutes = Math.floor(totalSeconds / 60);
+  return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}.${tenths}`;
+}
+
+function shortenHash(hash: string): string {
+  if (hash.length <= 20) return hash;
+  return `${hash.slice(0, 10)}…${hash.slice(-8)}`;
+}
+
 export default function RecordPage({ mock }: { mock: boolean }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -36,6 +49,7 @@ export default function RecordPage({ mock }: { mock: boolean }) {
 
   const [latest, setLatest] = useState<Head | null>(null);
   const [phase, setPhase] = useState<Phase>("idle");
+  const [elapsedMs, setElapsedMs] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<Receipt | null>(null);
@@ -52,6 +66,15 @@ export default function RecordPage({ mock }: { mock: boolean }) {
       if (urlRef.current) URL.revokeObjectURL(urlRef.current);
     };
   }, [mock]);
+
+  useEffect(() => {
+    if (phase !== "recording") return;
+    setElapsedMs(0);
+    const id = window.setInterval(() => {
+      setElapsedMs(performance.now() - startedAtRef.current);
+    }, 100);
+    return () => window.clearInterval(id);
+  }, [phase]);
 
   async function start() {
     setError(null);
@@ -92,7 +115,7 @@ export default function RecordPage({ mock }: { mock: boolean }) {
       recorder.start();
       setPhase("recording");
     } catch {
-      setError("Kamera açılamdı; tarayıcı kamera iznini kontrol edin.");
+      setError("Kamera açılamadı; tarayıcı kamera iznini kontrol edin.");
     }
   }
 
@@ -106,7 +129,7 @@ export default function RecordPage({ mock }: { mock: boolean }) {
       const hash = await sha256File(blob);
       setPhase("sealing");
       if (mock) {
-        await wait(600); // mock modda geçiş adımını göstermek için kısa bekleme
+        await wait(600);
         const url = URL.createObjectURL(blob);
         urlRef.current = url;
         setReceipt({
@@ -156,8 +179,24 @@ export default function RecordPage({ mock }: { mock: boolean }) {
   const stepText = (s: "waiting" | "active" | "done") =>
     s === "active" ? "sürüyor" : s === "done" ? "tamam" : "bekliyor";
 
+  const progressPct =
+    phase === "idle"
+      ? 0
+      : phase === "recording"
+        ? 33
+        : phase === "hashing"
+          ? 66
+          : phase === "sealing"
+            ? 85
+            : 100;
+
+  const blockSpan =
+    receipt && receipt.endBlock >= receipt.startBlock
+      ? Number(receipt.endBlock - receipt.startBlock) + 1
+      : null;
+
   return (
-    <main className="page">
+    <main className="page record-page">
       <SiteHeader current="record" />
       <h1>Kayıt</h1>
       <p className="claim">
@@ -165,17 +204,34 @@ export default function RecordPage({ mock }: { mock: boolean }) {
       </p>
       {mock && <span className="mock-badge">mock · ağsız prova</span>}
 
-      <div className="record-stage">
+      <div className={`record-stage${recording ? " is-recording" : ""}`}>
         {mock ? (
           <div className="preview-placeholder">Kamera önizlemesi (mock)</div>
         ) : (
           <video ref={videoRef} className="preview" autoPlay muted playsInline />
         )}
-        {latest && (
-          <span className="live-chip mono">
-            #{latest.number.toString()} · {latest.code}
-          </span>
-        )}
+        <div className="record-overlay-top">
+          {recording && (
+            <span className="record-timer mono" aria-live="off">
+              <span className="record-rec-dot" aria-hidden="true" />
+              KAYIT · {formatElapsed(elapsedMs)}
+            </span>
+          )}
+          {latest && (
+            <span className="live-chip mono">
+              <span className="record-chip-dot" aria-hidden="true" />
+              #{latest.number.toString()} · {latest.code}
+            </span>
+          )}
+        </div>
+      </div>
+
+      <div className="record-progress" aria-hidden="true">
+        <div
+          className="record-progress-fill"
+          data-done={phase === "done"}
+          style={{ width: `${progressPct}%` }}
+        />
       </div>
 
       <ol className="steps">
@@ -185,65 +241,103 @@ export default function RecordPage({ mock }: { mock: boolean }) {
             ["2 · Özet (SHA-256)", 2],
             ["3 · Mühür", 3],
           ] as const
-        ).map(([name, step]) => (
-          <li key={step} data-state={stepState(step)}>
-            <span className="step-name">{name}</span>
-            <span className="step-status">{stepText(stepState(step))}</span>
-          </li>
-        ))}
+        ).map(([name, step]) => {
+          const state = stepState(step);
+          return (
+            <li key={step} data-state={state} aria-current={state === "active" ? "step" : undefined}>
+              <div className="record-step-head">
+                <span className="step-name">{name}</span>
+                <span className="record-step-badge step-status">{stepText(state)}</span>
+              </div>
+            </li>
+          );
+        })}
       </ol>
 
-      <p>
+      <div className="record-controls">
         {!recording ? (
-          <button className="btn" onClick={() => void start()} disabled={busy || phase === "hashing" || phase === "sealing"}>
+          <button
+            className="btn"
+            onClick={() => void start()}
+            disabled={busy || phase === "hashing" || phase === "sealing"}
+          >
             Kaydı başlat
           </button>
         ) : (
-          <button className="btn" onClick={stop}>
+          <button className="btn record-btn-stop" onClick={stop}>
             Kaydı durdur ve mühürle
           </button>
         )}
-      </p>
-      {recording && startBlockRef.current !== null && (
-        <p>
-          Kaydediliyor… başlangıç bloğu{" "}
-          <span className="mono">#{startBlockRef.current.toString()}</span>
-        </p>
-      )}
+        {recording && startBlockRef.current !== null && (
+          <p className="record-status-line">
+            Başlangıç bloğu <span className="mono">#{startBlockRef.current.toString()}</span>
+          </p>
+        )}
+      </div>
+
       {error && (
         <p className="alert-error" role="alert">
           {error}
         </p>
       )}
+
       {receipt && (
-        <section className="result-card ok">
-          {receipt.mock ? (
-            <>
-              <p className="result-title">Mock makbuz (simülasyon, zincire yazılmadı)</p>
-              <p className="mono">Özet: {receipt.txHash}</p>
-            </>
-          ) : (
-            <p className="result-title">✓ Mühürlendi</p>
-          )}
-          <p className="mono">Süre: {receipt.ms} ms</p>
-          <p className="mono">
-            Blok aralığı: #{receipt.startBlock.toString()} – #{receipt.endBlock.toString()}
-          </p>
-          {!receipt.mock && (
-            <p>
-              Tx:{" "}
-              <a
-                href={`https://testnet.monadvision.com/tx/${receipt.txHash}`}
-                target="_blank"
-                rel="noreferrer"
-              >
-                {receipt.txHash}
-              </a>
-            </p>
-          )}
-          <a href={receipt.url} download={receipt.filename}>
-            Kaydı indir
-          </a>
+        <section className="result-card ok record-receipt" aria-live="polite">
+          <div className="record-receipt-top">
+            <div>
+              <p className="result-title">
+                {receipt.mock ? "Mock makbuz (simülasyon)" : "✓ Mühürlendi"}
+              </p>
+              {receipt.mock && (
+                <p className="record-status-line">Zincire yazılmadı; ağsız prova çıktısı.</p>
+              )}
+            </div>
+            <div className="record-receipt-metric">
+              <span className="record-receipt-ms mono">{receipt.ms}</span>
+              <span className="record-receipt-unit">ms</span>
+            </div>
+          </div>
+
+          <div className="record-receipt-grid">
+            <div className="record-receipt-field">
+              <span className="record-receipt-label">Blok aralığı</span>
+              <span className="record-receipt-value mono">
+                #{receipt.startBlock.toString()} – #{receipt.endBlock.toString()}
+                {blockSpan !== null ? ` (${blockSpan} blok)` : ""}
+              </span>
+            </div>
+
+            {!receipt.mock ? (
+              <div className="record-receipt-field">
+                <span className="record-receipt-label">İşlem (MonadVision)</span>
+                <a
+                  className="record-tx-link mono"
+                  href={`https://testnet.monadvision.com/tx/${receipt.txHash}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  title={receipt.txHash}
+                >
+                  {shortenHash(receipt.txHash)} ↗
+                </a>
+              </div>
+            ) : (
+              <div className="record-receipt-field">
+                <span className="record-receipt-label">Özet (SHA-256)</span>
+                <span className="record-receipt-value mono" title={receipt.txHash}>
+                  {shortenHash(receipt.txHash)}
+                </span>
+              </div>
+            )}
+          </div>
+
+          <div className="record-receipt-actions">
+            <a className="btn" href="#/verify">
+              Doğrula'da dene
+            </a>
+            <a className="btn btn-secondary" href={receipt.url} download={receipt.filename}>
+              Kaydı indir
+            </a>
+          </div>
         </section>
       )}
       <SiteFooter />
